@@ -7,6 +7,7 @@ type PaymentMethod = "card" | "bank_transfer" | "apple_pay" | "google_pay";
 type Quote = {
   provider: string;
   providerId: string;
+
   cryptoAmountOut: number;
   fiatAmountIn: number;
   fiatCurrency: string;
@@ -38,17 +39,17 @@ async function quoteTransak(params: {
   crypto: string;
   amount: number;
   network: string;
-  paymentMethod: PaymentMethod;
 }): Promise<Quote> {
   const { fiat, crypto, amount, network } = params;
 
-  const url = `https://api.transak.com/api/v2/currencies/price?fiatCurrency=${encodeURIComponent(
-    fiat
-  )}&cryptoCurrency=${encodeURIComponent(
-    crypto
-  )}&isVerificationRequired=false&fiatAmount=${encodeURIComponent(
-    String(amount)
-  )}&paymentMethod=credit_debit_card&network=${encodeURIComponent(network)}`;
+  const url =
+    `https://api.transak.com/api/v2/currencies/price?` +
+    `fiatCurrency=${encodeURIComponent(fiat)}` +
+    `&cryptoCurrency=${encodeURIComponent(crypto)}` +
+    `&isVerificationRequired=false` +
+    `&fiatAmount=${encodeURIComponent(String(amount))}` +
+    `&paymentMethod=credit_debit_card` +
+    `&network=${encodeURIComponent(network)}`;
 
   const buyUrl = `https://global.transak.com/?fiatCurrency=${fiat}&cryptoCurrency=${crypto}&fiatAmount=${amount}`;
 
@@ -127,9 +128,11 @@ async function quoteRamp(params: {
 }): Promise<Quote> {
   const { fiat, crypto, amount } = params;
 
-  const url = `https://api-instant.ramp.network/api/host-api/v3/quotes?fiatCurrency=${encodeURIComponent(
-    fiat
-  )}&cryptoCurrency=${encodeURIComponent(crypto)}&fiatValue=${encodeURIComponent(String(amount))}`;
+  const url =
+    `https://api-instant.ramp.network/api/host-api/v3/quotes?` +
+    `fiatCurrency=${encodeURIComponent(fiat)}` +
+    `&cryptoCurrency=${encodeURIComponent(crypto)}` +
+    `&fiatValue=${encodeURIComponent(String(amount))}`;
 
   const buyUrl = `https://ramp.network/buy/?fiatCurrency=${fiat}&cryptoCurrency=${crypto}&fiatValue=${amount}`;
 
@@ -216,7 +219,7 @@ export async function GET(req: Request) {
     .filter(Boolean);
 
   const tasks: Promise<Quote>[] = [];
-  if (providerList.includes("transak")) tasks.push(quoteTransak({ fiat, crypto, amount, network, paymentMethod }));
+  if (providerList.includes("transak")) tasks.push(quoteTransak({ fiat, crypto, amount, network }));
   if (providerList.includes("ramp")) tasks.push(quoteRamp({ fiat, crypto, amount, network, paymentMethod }));
 
   const settled = await Promise.allSettled(tasks);
@@ -224,6 +227,7 @@ export async function GET(req: Request) {
     .map((s) => (s.status === "fulfilled" ? s.value : null))
     .filter(Boolean) as Quote[];
 
+  // Best first: most crypto out
   quotes.sort((a, b) => (b.cryptoAmountOut ?? 0) - (a.cryptoAmountOut ?? 0));
 
   return NextResponse.json({
