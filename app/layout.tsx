@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
-import "./globals.css";
 
 export const metadata: Metadata = {
   // Isso muda o texto da aba para o nome do seu projeto
-  title: "App Dust Sweeper",
+  title: "App Ramp Comparer",
   description: "Recover your wallet dust instantly",
   
   // Configuração reforçada do Favicon para forçar a atualização

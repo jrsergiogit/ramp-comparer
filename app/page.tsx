@@ -2,17 +2,16 @@
 import { useState } from 'react';
 
 export default function RampComparer() {
-  const [amount, setAmount] = useState(100);
+  const [amount, setAmount] = useState<number>(100);
   const [fiat, setFiat] = useState('USD');
   const [crypto, setCrypto] = useState('USDT');
-  const [quotes, setQuotes] = useState([]);
+  const [quotes, setQuotes] = useState<any[]>([]); 
   const [loading, setLoading] = useState(false);
 
   const fetchQuotes = async () => {
     setLoading(true);
     const results = [];
     try {
-      // Chamada para Transak
       const res = await fetch(`https://api.transak.com/api/v2/currencies/price?fiatCurrency=${fiat}&cryptoCurrency=${crypto}&isVerificationRequired=false&fiatAmount=${amount}&paymentMethod=credit_debit_card&network=polygon`);
       const data = await res.json();
       if (data.response) {
@@ -24,50 +23,58 @@ export default function RampComparer() {
         });
       }
     } catch (e) { console.error(e); }
-    setQuotes(results.sort((a, b) => b.amountOut - a.amountOut));
+
+    try {
+      const res = await fetch(`https://api-instant.ramp.network/api/host-api/v3/quotes?fiatCurrency=${fiat}&cryptoCurrency=${crypto}&fiatValue=${amount}`);
+      const data = await res.json();
+      if (data.cryptoAmount) {
+        results.push({
+          provider: 'Ramp Network',
+          amountOut: data.cryptoAmount,
+          fee: data.fiatFee,
+          link: `https://ramp.network/buy/?fiatCurrency=${fiat}&cryptoCurrency=${crypto}&fiatValue=${amount}`
+        });
+      }
+    } catch (e) { console.error(e); }
+
+    setQuotes(results.sort((a, b) => Number(b.amountOut) - Number(a.amountOut)));
     setLoading(false);
   };
 
   return (
-    <div className="min-h-screen bg-black text-white p-6">
-      <div className="max-w-xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8 text-center bg-gradient-to-r from-blue-400 to-green-400 bg-clip-text text-transparent">
-          Ramp Comparer
-        </h1>
+    <div style={{ backgroundColor: '#000', color: '#fff', minHeight: '100vh', padding: '40px', fontFamily: 'sans-serif' }}>
+      <div style={{ maxWidth: '600px', margin: '0 auto' }}>
+        <h1 style={{ textAlign: 'center', fontSize: '32px', marginBottom: '10px' }}>Ramp Comparer</h1>
+        <p style={{ textAlign: 'center', color: '#666', marginBottom: '30px' }}>Global Fiat-to-Crypto Comparison</p>
         
-        <div className="bg-gray-900 p-6 rounded-2xl border border-gray-800 mb-6">
-          <div className="space-y-4">
+        <div style={{ backgroundColor: '#111', padding: '25px', borderRadius: '15px', border: '1px solid #333' }}>
+          <div style={{ marginBottom: '15px' }}>
+            <label style={{ display: 'block', marginBottom: '8px', fontSize: '12px', color: '#888' }}>AMOUNT ({fiat})</label>
             <input 
               type="number" 
               value={amount} 
-              onChange={(e) => setAmount(e.target.value)}
-              className="w-full bg-black border border-gray-700 p-3 rounded-xl text-xl font-bold"
-              placeholder="Amount to spend"
+              onChange={(e) => setAmount(Number(e.target.value))}
+              style={{ width: '100%', padding: '12px', background: '#000', color: '#fff', border: '1px solid #444', borderRadius: '8px', fontSize: '18px' }}
             />
-            <div className="flex gap-4">
-              <select value={fiat} onChange={(e) => setFiat(e.target.value)} className="flex-1 bg-black border border-gray-700 p-3 rounded-xl">
-                <option>USD</option><option>EUR</option><option>GBP</option><option>BRL</option>
-              </select>
-              <select value={crypto} onChange={(e) => setCrypto(e.target.value)} className="flex-1 bg-black border border-gray-700 p-3 rounded-xl">
-                <option>USDT</option><option>BTC</option><option>ETH</option>
-              </select>
-            </div>
-            <button onClick={fetchQuotes} className="w-full bg-blue-600 py-4 rounded-xl font-bold hover:bg-blue-700 transition-all">
-              {loading ? 'Comparing...' : 'Find Best Rates'}
-            </button>
           </div>
+          <button 
+            onClick={fetchQuotes}
+            style={{ width: '100%', padding: '15px', backgroundColor: '#0070f3', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            {loading ? 'COMPARING...' : 'FIND BEST RATES'}
+          </button>
         </div>
 
-        <div className="space-y-3">
+        <div style={{ marginTop: '20px' }}>
           {quotes.map((q, i) => (
-            <div key={i} className="bg-gray-900 border border-gray-800 p-4 rounded-xl flex justify-between items-center">
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '20px', background: '#111', borderRadius: '12px', marginBottom: '10px', border: '1px solid #333' }}>
               <div>
-                <span className="font-bold text-lg">{q.provider}</span>
-                <p className="text-xs text-gray-400 font-mono">Total Fee: {q.fee} {fiat}</p>
+                <strong>{q.provider}</strong>
+                <p style={{ margin: '5px 0 0', fontSize: '12px', color: '#666' }}>Fee: {q.fee} {fiat}</p>
               </div>
-              <div className="text-right">
-                <p className="text-xl font-bold text-green-400">{Number(q.amountOut).toFixed(4)} {crypto}</p>
-                <a href={q.link} target="_blank" className="inline-block bg-white text-black px-4 py-1 rounded-lg text-sm font-bold mt-1">Buy</a>
+              <div style={{ textAlign: 'right' }}>
+                <p style={{ color: '#00fbff', fontWeight: 'bold', fontSize: '18px', margin: '0 0 5px' }}>{Number(q.amountOut).toFixed(4)} {crypto}</p>
+                <a href={q.link} target="_blank" style={{ color: '#0070f3', textDecoration: 'none', fontSize: '12px', fontWeight: 'bold' }}>BUY NOW →</a>
               </div>
             </div>
           ))}
