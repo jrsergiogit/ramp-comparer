@@ -167,7 +167,7 @@ export default function Page() {
 
             <div style={{ marginTop: 16, display: "grid", gridTemplateColumns: "1.2fr .8fr", gap: 18, alignItems: "start" }}>
               <div>
-                <h1 className="h1">Compare fiat-to-crypto ramps with a Stripe-like experience.</h1>
+                <h1 className="h1">Compare fiat-to-crypto ramps.</h1>
                 <p className="muted" style={{ fontSize: 16, lineHeight: 1.65, marginTop: 14, maxWidth: 720 }}>
                   Enter an amount and pick your currencies — we rank providers by <b>estimated crypto received</b>, fees and effective rate.
                   Then you continue safely on the provider’s checkout.
@@ -182,9 +182,9 @@ export default function Page() {
 
               <div className="card">
                 <div className="cardInner">
-                  <div className="h2">Today’s goal</div>
+                  <div className="h2">How Ramp Comparer helps</div>
                   <div className="small">
-                    Launch MVP with 3–6 ramps and monetize via partner/ref links. Quotes can be enabled progressively per provider.
+                    Ramp Comparer gives you a clear overview of fees, rates and estimated outcomes across providers.
                   </div>
                   <div className="hr" />
                   <div className="small">
@@ -418,25 +418,37 @@ export default function Page() {
           </div>
         </section>
 
-        {/* HOW IT WORKS */}
-        <section id="how" style={{ padding: "0 0 54px" }}>
-          <div className="container">
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
-              {[
-                { t: "1) Set your inputs", d: "Choose fiat, crypto, amount, network and payment method." },
-                { t: "2) Compare providers", d: "We normalize quotes and rank by estimated net received." },
-                { t: "3) Checkout safely", d: "Click through to the provider checkout — no custody, no storage of card data." },
-              ].map((x) => (
-                <div key={x.t} className="card">
-                  <div className="cardInner">
-                    <div style={{ fontWeight: 900 }}>{x.t}</div>
-                    <div className="small" style={{ marginTop: 8 }}>{x.d}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
+{/* HOW IT WORKS */}
+<section id="how" style={{ padding: "0 0 54px" }}>
+  <div className="container">
+
+    {/* Title */}
+    <div style={{ marginBottom: 22, maxWidth: 720 }}>
+      <h2 className="h2">How it works</h2>
+      <p className="muted" style={{ fontSize: 15, lineHeight: 1.6, marginTop: 6 }}>
+        Ramp Comparer never processes payments. You always complete the transaction
+        directly on the selected provider’s checkout.
+      </p>
+    </div>
+
+    {/* Steps */}
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
+      {[
+        { t: "1) Set your inputs", d: "Choose fiat, crypto, amount, network and payment method." },
+        { t: "2) Compare providers", d: "We normalize quotes and rank by estimated net received." },
+        { t: "3) Checkout safely", d: "Click through to the provider checkout — no custody, no storage of card data." },
+      ].map((x) => (
+        <div key={x.t} className="card">
+          <div className="cardInner">
+            <div style={{ fontWeight: 900 }}>{x.t}</div>
+            <div className="small" style={{ marginTop: 8 }}>{x.d}</div>
           </div>
-        </section>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
 
         {/* FAQ / DISCLAIMER */}
         <section id="faq" style={{ padding: "0 0 70px" }}>
