@@ -1,78 +1,75 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import Image from "next/image";
 
 type PaymentMethod = "card" | "bank_transfer" | "apple_pay" | "google_pay";
 
 type Quote = {
   provider: string;
   providerId: string;
-
   cryptoAmountOut: number;
   fiatAmountIn: number;
   fiatCurrency: string;
   cryptoCurrency: string;
   network: string;
   paymentMethod: PaymentMethod;
-
-  totalFeeFiat: number; // fee in fiat
-  effectiveRate: number; // crypto per 1 fiat
+  totalFeeFiat: number;
+  effectiveRate: number;
   updatedAt: string;
-
-  kyc?: "none" | "light" | "full" | "unknown";
-  etaMinutes?: number;
-  notes?: string[];
-
   buyUrl: string;
-
   status: "ok" | "unavailable" | "error";
   errorMessage?: string;
 };
 
-const FIATS = ["USD", "EUR", "GBP", "BRL", "CHF", "CAD", "AUD", "JPY", "MXN", "ARS", "COP", "CLP", "PEN"];
-const CRYPTOS = ["USDT", "USDC", "ETH", "BTC", "POL"];
-const NETWORKS = [
-  { id: "polygon", label: "Polygon" },
-  { id: "ethereum", label: "Ethereum" },
-  { id: "arbitrum", label: "Arbitrum" },
-  { id: "optimism", label: "Optimism" },
-];
-
-const PROVIDERS = [
-  { id: "transak", name: "Transak" },
-  { id: "ramp", name: "Ramp Network" },
-  // Later: moonpay, banxa, mercuryo, onramper...
-];
-
-function fmtFiat(value: number, fiat: string) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return `— ${fiat}`;
+function fmtMoney(n: number, cur: string) {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: fiat, maximumFractionDigits: 2 }).format(n);
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).format(n);
   } catch {
-    return `${n.toFixed(2)} ${fiat}`;
+    return `${n.toFixed(2)} ${cur}`;
   }
 }
 
-function fmtCrypto(value: number, crypto: string) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return `— ${crypto}`;
-  return `${n.toFixed(6)} ${crypto}`;
+function fmtNum(n: number, digits = 6) {
+  if (!Number.isFinite(n)) return "—";
+  const d = Math.max(2, Math.min(8, digits));
+  return n.toLocaleString(undefined, { maximumFractionDigits: d });
 }
 
-function classPill(active: boolean): React.CSSProperties {
-  return {
-    padding: "10px 12px",
-    borderRadius: 999,
-    border: "1px solid " + (active ? "rgba(0, 255, 240, 0.45)" : "rgba(255,255,255,0.10)"),
-    background: active ? "rgba(0, 255, 240, 0.08)" : "rgba(255,255,255,0.04)",
-    color: active ? "#bffef8" : "rgba(255,255,255,0.82)",
-    fontSize: 12,
-    cursor: "pointer",
-    userSelect: "none",
-    whiteSpace: "nowrap",
-  };
+function IconCheck() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M16.7 6.3 8.6 14.4 3.3 9.1"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function IconArrow() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M8 5h7v7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M15 5 5 15" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconShield() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M10 2.5 16 5v6c0 4-2.6 6.6-6 7.5C6.6 17.6 4 15 4 11V5l6-2.5Z"
+        stroke="currentColor"
+        strokeWidth="2.0"
+        strokeLinejoin="round"
+      />
+      <path d="M7.3 10.2 9.2 12l3.7-4" stroke="currentColor" strokeWidth="2.0" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 export default function Page() {
@@ -81,573 +78,416 @@ export default function Page() {
   const [crypto, setCrypto] = useState<string>("USDT");
   const [network, setNetwork] = useState<string>("polygon");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
-  const [selectedProviders, setSelectedProviders] = useState<string[]>(PROVIDERS.map((p) => p.id));
 
-  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [providers, setProviders] = useState<Record<string, boolean>>({
+    ramp: true,
+    transak: true,
+    moonpay: true,
+    mercuryo: true,
+    banxa: true,
+    guardarian: true,
+  });
+
   const [loading, setLoading] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [error, setError] = useState<string>("");
 
-  const canCompare = useMemo(() => {
-    if (!amount || amount < 1) return false;
-    if (!fiat || !crypto) return false;
-    if (selectedProviders.length === 0) return false;
-    return true;
-  }, [amount, fiat, crypto, selectedProviders.length]);
+  const providerIdsSelected = useMemo(() => {
+    return Object.entries(providers)
+      .filter(([, v]) => v)
+      .map(([k]) => k)
+      .join(",");
+  }, [providers]);
 
-  const okQuotes = useMemo(() => quotes.filter((q) => q.status === "ok"), [quotes]);
-  const best = useMemo(() => okQuotes[0] || null, [okQuotes]);
+  const bestOk = useMemo(() => quotes.find((q) => q.status === "ok"), [quotes]);
 
-  function toggleProvider(id: string) {
-    setSelectedProviders((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  }
-
-  async function fetchQuotes() {
-    setErrorMsg(null);
+  async function compare() {
     setLoading(true);
+    setError("");
     try {
       const qs = new URLSearchParams({
-        amount: String(amount),
+        amount: String(amount || 0),
         fiat,
         crypto,
         network,
         paymentMethod,
-        providers: selectedProviders.join(","),
+        providers: providerIdsSelected,
       });
 
       const res = await fetch(`/api/quotes?${qs.toString()}`, { cache: "no-store" });
       const data = await res.json();
+      if (!data?.quotes) throw new Error("Invalid response");
 
-      if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to load quotes");
-
-      const incoming: Quote[] = Array.isArray(data?.quotes) ? data.quotes : [];
-      setQuotes(incoming);
-      setLastUpdated(new Date().toLocaleString());
+      setQuotes(data.quotes as Quote[]);
     } catch (e: any) {
+      setError(e?.message || "Failed to compare quotes");
       setQuotes([]);
-      setErrorMsg(e?.message || "Failed to load quotes.");
     } finally {
       setLoading(false);
     }
   }
 
+  function toggleProvider(id: string) {
+    setProviders((p) => ({ ...p, [id]: !p[id] }));
+  }
+
   return (
-    <div style={S.page}>
-      <div style={S.bgGlow} />
-      <div style={S.container}>
-        {/* Header */}
-        <header style={S.header}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <Image
-              src="/brand/logo-256.png"
-              alt="Ramp Comparer"
-              width={44}
-              height={44}
-              priority
-              style={{ borderRadius: 12 }}
-            />
-            <div>
-              <div style={S.kicker}>THE TRIVAGO OF RAMPS</div>
-              <h1 style={S.h1}>Ramp Comparer</h1>
-              <p style={S.sub}>
-                Compare providers by <b>net crypto received</b>, fees, and effective rate — then open the best checkout.
-              </p>
+    <>
+      {/* HEADER */}
+      <header style={{ position: "sticky", top: 0, zIndex: 50, backdropFilter: "blur(10px)", background: "rgba(5,7,11,.65)", borderBottom: "1px solid rgba(255,255,255,.08)" }}>
+        <div className="container" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 0" }}>
+          <a href="/" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <img src="/brand/logo.png" alt="Ramp Comparer" style={{ width: 44, height: 44, borderRadius: 12 }} />
+            <div style={{ lineHeight: 1.1 }}>
+              <div style={{ fontWeight: 800, letterSpacing: "-0.01em" }}>Ramp Comparer</div>
+              <div className="muted" style={{ fontSize: 12 }}>The Trivago of ramps</div>
             </div>
-          </div>
+          </a>
 
-          <div style={S.badges}>
-            <span style={S.badge}>Global</span>
-            <span style={S.badge}>Affiliate-ready</span>
-            <span style={S.badgeMuted}>Real-time</span>
-          </div>
-        </header>
+          <nav style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <a className="btn btnGhost" href="#compare">Compare</a>
+            <a className="btn btnGhost" href="#how">How it works</a>
+            <a className="btn btnGhost" href="#faq">FAQ</a>
+            <a className="btn btnPrimary" href="#compare">
+              Compare now <IconArrow />
+            </a>
+          </nav>
+        </div>
+        <div className="glowLine" />
+      </header>
 
-        {/* Controls Panel */}
-        <section style={S.panel}>
-          <div style={S.grid}>
-            <div style={S.field}>
-              <label style={S.label}>Amount</label>
-              <div style={S.inputRow}>
-                <input
-                  value={amount}
-                  onChange={(e) => setAmount(Math.max(1, Number(e.target.value) || 1))}
-                  type="number"
-                  min={1}
-                  step={1}
-                  style={S.input}
-                />
-                <select value={fiat} onChange={(e) => setFiat(e.target.value)} style={S.selectNarrow}>
-                  {FIATS.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+      {/* HERO */}
+      <main>
+        <section style={{ padding: "54px 0 18px" }}>
+          <div className="container">
+            <div className="pill">
+              <IconShield />
+              Non-custodial • No funds held • Compare in seconds
+            </div>
+
+            <div style={{ marginTop: 16, display: "grid", gridTemplateColumns: "1.2fr .8fr", gap: 18, alignItems: "start" }}>
+              <div>
+                <h1 className="h1">Compare fiat-to-crypto ramps with a Stripe-like experience.</h1>
+                <p className="muted" style={{ fontSize: 16, lineHeight: 1.65, marginTop: 14, maxWidth: 720 }}>
+                  Enter an amount and pick your currencies — we rank providers by <b>estimated crypto received</b>, fees and effective rate.
+                  Then you continue safely on the provider’s checkout.
+                </p>
+
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+                  <span className="badge"><IconCheck /> Transparent ranking</span>
+                  <span className="badge"><IconCheck /> Fee & rate breakdown</span>
+                  <span className="badge"><IconCheck /> One-click checkout</span>
+                </div>
               </div>
-              <div style={S.hint}>Try 100, 250, 1000 to simulate real checkout sizes.</div>
-            </div>
 
-            <div style={S.field}>
-              <label style={S.label}>Receive</label>
-              <select value={crypto} onChange={(e) => setCrypto(e.target.value)} style={S.selectFull}>
-                {CRYPTOS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <div style={S.hint}>You can add SOL / AVAX later.</div>
-            </div>
-
-            <div style={S.field}>
-              <label style={S.label}>Network</label>
-              <select value={network} onChange={(e) => setNetwork(e.target.value)} style={S.selectFull}>
-                {NETWORKS.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.label}
-                  </option>
-                ))}
-              </select>
-              <div style={S.hint}>Some providers vary fees by network.</div>
-            </div>
-
-            <div style={S.field}>
-              <label style={S.label}>Payment</label>
-              <div style={S.pills}>
-                {(["card", "bank_transfer", "apple_pay", "google_pay"] as PaymentMethod[]).map((m) => (
-                  <div key={m} style={classPill(paymentMethod === m)} onClick={() => setPaymentMethod(m)}>
-                    {m === "card" ? "Card" : m === "bank_transfer" ? "Bank" : m === "apple_pay" ? "Apple Pay" : "Google Pay"}
+              <div className="card">
+                <div className="cardInner">
+                  <div className="h2">Today’s goal</div>
+                  <div className="small">
+                    Launch MVP with 3–6 ramps and monetize via partner/ref links. Quotes can be enabled progressively per provider.
                   </div>
-                ))}
-              </div>
-              <div style={S.hint}>If unsupported, a provider may show “Unavailable”.</div>
-            </div>
-          </div>
-
-          <div style={S.providersRow}>
-            <div style={S.providersLeft}>
-              <div style={S.labelSmall}>Providers</div>
-              <div style={S.pillsWrap}>
-                {PROVIDERS.map((p) => (
-                  <div key={p.id} style={classPill(selectedProviders.includes(p.id))} onClick={() => toggleProvider(p.id)}>
-                    {p.name}
+                  <div className="hr" />
+                  <div className="small">
+                    <b>Note:</b> Identity verification may be required by the provider depending on country/payment method. Ramp Comparer never stores your payment data.
                   </div>
-                ))}
+                </div>
               </div>
-            </div>
-
-            <div style={S.actions}>
-              <button
-                onClick={fetchQuotes}
-                disabled={!canCompare || loading}
-                style={{
-                  ...S.cta,
-                  opacity: !canCompare || loading ? 0.6 : 1,
-                  cursor: !canCompare || loading ? "not-allowed" : "pointer",
-                }}
-              >
-                {loading ? "Comparing..." : "Compare rates"}
-              </button>
-              <div style={S.meta}>{lastUpdated ? `Updated: ${lastUpdated}` : "Ready to compare"}</div>
             </div>
           </div>
         </section>
 
-        {errorMsg && (
-          <div style={S.alert}>
-            <strong>Error:</strong> {errorMsg}
-          </div>
-        )}
+        {/* COMPARE WIDGET */}
+        <section id="compare" style={{ padding: "22px 0 54px" }}>
+          <div className="container">
+            <div className="card">
+              <div className="cardInner" style={{ padding: 20 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 16 }}>Compare rates</div>
+                    <div className="muted" style={{ fontSize: 13 }}>Choose inputs, pick providers, and rank by net crypto received.</div>
+                  </div>
+                  <button className="btn btnPrimary" onClick={compare} disabled={loading} style={{ minWidth: 170 }}>
+                    {loading ? "Comparing..." : "Compare now"} <IconArrow />
+                  </button>
+                </div>
 
-        {/* Results */}
-        <section style={{ marginTop: 18 }}>
-          {loading ? (
-            <div style={S.skeletonGrid}>
-              {[1, 2, 3].map((i) => (
-                <div key={i} style={S.skeletonCard} />
+                <div className="hr" />
+
+                <div className="grid3">
+                  <div className="field">
+                    <div className="label">Amount</div>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={amount}
+                      onChange={(e) => setAmount(Number(e.target.value))}
+                      placeholder="100"
+                    />
+                  </div>
+
+                  <div className="field">
+                    <div className="label">Fiat currency</div>
+                    <select className="select" value={fiat} onChange={(e) => setFiat(e.target.value.toUpperCase())}>
+                      {["USD","EUR","GBP","BRL","CHF","MXN","ARS","COP","CLP","PEN","JPY","AUD","CAD","SGD"].map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <div className="label">Crypto</div>
+                    <select className="select" value={crypto} onChange={(e) => setCrypto(e.target.value.toUpperCase())}>
+                      {["USDT","USDC","ETH","BTC","SOL","POL","MATIC"].map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ height: 14 }} />
+
+                <div className="grid3">
+                  <div className="field">
+                    <div className="label">Network</div>
+                    <select className="select" value={network} onChange={(e) => setNetwork(e.target.value.toLowerCase())}>
+                      {["polygon","ethereum","arbitrum","optimism","base","bsc","solana"].map((n) => (
+                        <option key={n} value={n}>{n}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <div className="label">Payment method</div>
+                    <select className="select" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
+                      <option value="card">Card</option>
+                      <option value="bank_transfer">Bank transfer</option>
+                      <option value="apple_pay">Apple Pay</option>
+                      <option value="google_pay">Google Pay</option>
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <div className="label">Providers</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {[
+                        { id: "transak", name: "Transak" },
+                        { id: "ramp", name: "Ramp" },
+                        { id: "moonpay", name: "MoonPay" },
+                        { id: "mercuryo", name: "Mercuryo" },
+                        { id: "banxa", name: "Banxa" },
+                        { id: "guardarian", name: "Guardarian" },
+                      ].map((p) => {
+                        const on = providers[p.id];
+                        return (
+                          <button
+                            key={p.id}
+                            className="btn"
+                            onClick={() => toggleProvider(p.id)}
+                            style={{
+                              padding: "10px 12px",
+                              background: on ? "rgba(255,255,255,.10)" : "rgba(255,255,255,.05)",
+                              borderColor: on ? "rgba(124,92,255,.40)" : "rgba(255,255,255,.12)",
+                            }}
+                          >
+                            <span style={{
+                              width: 10, height: 10, borderRadius: 999,
+                              background: on ? "linear-gradient(90deg, rgba(124,92,255,.9), rgba(74,163,255,.9))" : "rgba(255,255,255,.18)"
+                            }} />
+                            {p.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {error ? (
+                  <div style={{ marginTop: 14 }} className="card">
+                    <div className="cardInner">
+                      <div style={{ color: "var(--danger)", fontWeight: 700 }}>Error</div>
+                      <div className="small">{error}</div>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div style={{ marginTop: 16 }} className="small">
+                  Quotes are estimates and may change during checkout due to compliance, liquidity, payment rails, or provider fees.
+                </div>
+              </div>
+            </div>
+
+            {/* RESULTS */}
+            <div style={{ marginTop: 16, display: "grid", gridTemplateColumns: "1fr", gap: 12 }}>
+              {!loading && quotes.length === 0 ? (
+                <div className="card">
+                  <div className="cardInner">
+                    <div style={{ fontWeight: 800 }}>No results yet</div>
+                    <div className="small">Choose an amount, currencies and providers — then click <b>Compare now</b>.</div>
+                  </div>
+                </div>
+              ) : null}
+
+              {bestOk ? (
+                <div className="card" style={{ borderColor: "rgba(32,211,139,.35)", background: "linear-gradient(180deg, rgba(32,211,139,.10), rgba(255,255,255,.05))" }}>
+                  <div className="cardInner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
+                    <div>
+                      <div className="badge badgeStrong">Best deal right now</div>
+                      <div style={{ fontWeight: 900, fontSize: 20, marginTop: 8 }}>
+                        {bestOk.provider} — {fmtNum(bestOk.cryptoAmountOut, 6)} {crypto}
+                      </div>
+                      <div className="small">
+                        Fee: {fmtMoney(bestOk.totalFeeFiat, fiat)} • Effective rate: {fmtNum(bestOk.effectiveRate, 8)} {crypto}/{fiat}
+                      </div>
+                    </div>
+                    <a className="btn btnPrimary" href={bestOk.buyUrl} target="_blank" rel="noreferrer">
+                      Go to checkout <IconArrow />
+                    </a>
+                  </div>
+                </div>
+              ) : null}
+
+              {quotes.map((q, i) => {
+                const isBest = bestOk && q.providerId === bestOk.providerId && q.status === "ok";
+                return (
+                  <div key={`${q.providerId}-${i}`} className="card" style={{ borderColor: isBest ? "rgba(32,211,139,.35)" : "rgba(255,255,255,.10)" }}>
+                    <div className="cardInner" style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 14, alignItems: "center" }}>
+                      <div>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <div style={{ fontWeight: 900, fontSize: 16 }}>{q.provider}</div>
+                          {isBest ? <span className="badge badgeStrong">Best</span> : null}
+                          <span className="badge">{q.paymentMethod}</span>
+                          <span className="badge">{q.network}</span>
+                          {q.status !== "ok" ? (
+                            <span className="badge" style={{ borderColor: "rgba(255,204,102,.35)", background: "rgba(255,204,102,.10)", color: "rgba(255,235,200,.95)" }}>
+                              {q.status === "unavailable" ? "Unavailable (setup needed)" : "Error"}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div style={{ marginTop: 8, display: "flex", gap: 16, flexWrap: "wrap" }}>
+                          <div>
+                            <div className="label">Estimated received</div>
+                            <div style={{ fontWeight: 900, fontSize: 18, background: "linear-gradient(90deg, rgba(124,92,255,.95), rgba(74,163,255,.95))", WebkitBackgroundClip: "text", color: "transparent" }}>
+                              {q.status === "ok" ? `${fmtNum(q.cryptoAmountOut, 6)} ${q.cryptoCurrency}` : "—"}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="label">Fee</div>
+                            <div style={{ fontWeight: 800 }}>
+                              {q.status === "ok" ? fmtMoney(q.totalFeeFiat, q.fiatCurrency) : "—"}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="label">Effective rate</div>
+                            <div style={{ fontWeight: 800 }}>
+                              {q.status === "ok" ? `${fmtNum(q.effectiveRate, 8)} ${q.cryptoCurrency}/${q.fiatCurrency}` : "—"}
+                            </div>
+                          </div>
+                        </div>
+
+                        {q.status !== "ok" && q.errorMessage ? (
+                          <div className="small" style={{ marginTop: 8 }}>
+                            <b>Note:</b> {q.errorMessage}
+                          </div>
+                        ) : null}
+
+                        <div className="small" style={{ marginTop: 8 }}>
+                          Last updated: {new Date(q.updatedAt).toLocaleString()}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 190 }}>
+                        <a className="btn btnPrimary" href={q.buyUrl} target="_blank" rel="noreferrer">
+                          Checkout <IconArrow />
+                        </a>
+                        <button className="btn" onClick={compare} disabled={loading} style={{ justifyContent: "center" }}>
+                          Refresh quotes
+                        </button>
+                        <div className="small" style={{ textAlign: "center" }}>
+                          We never custody funds. You’ll complete the purchase on the provider’s domain.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* HOW IT WORKS */}
+        <section id="how" style={{ padding: "0 0 54px" }}>
+          <div className="container">
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
+              {[
+                { t: "1) Set your inputs", d: "Choose fiat, crypto, amount, network and payment method." },
+                { t: "2) Compare providers", d: "We normalize quotes and rank by estimated net received." },
+                { t: "3) Checkout safely", d: "Click through to the provider checkout — no custody, no storage of card data." },
+              ].map((x) => (
+                <div key={x.t} className="card">
+                  <div className="cardInner">
+                    <div style={{ fontWeight: 900 }}>{x.t}</div>
+                    <div className="small" style={{ marginTop: 8 }}>{x.d}</div>
+                  </div>
+                </div>
               ))}
             </div>
-          ) : quotes.length === 0 ? (
-            <div style={S.empty}>
-              <div style={S.emptyTitle}>No results yet</div>
-              <div style={S.emptyText}>
-                Pick an amount, currency and providers — then click <b>Compare rates</b>.
-              </div>
-            </div>
-          ) : (
-            <>
-              {best && (
-                <div style={S.bestBanner}>
-                  <div>
-                    <div style={S.bestTitle}>Best deal right now</div>
-                    <div style={S.bestValue}>
-                      {best.provider} · {fmtCrypto(best.cryptoAmountOut, best.cryptoCurrency)}
-                    </div>
-                    <div style={S.bestSub}>
-                      Fee: {fmtFiat(best.totalFeeFiat, best.fiatCurrency)} · Rate:{" "}
-                      {best.effectiveRate.toFixed(6)} {best.cryptoCurrency}/{best.fiatCurrency}
-                    </div>
-                  </div>
-                  <a href={best.buyUrl} target="_blank" rel="noreferrer" style={S.bestCta}>
-                    Go to checkout →
-                  </a>
-                </div>
-              )}
-
-              <div style={S.cardsGrid}>
-                {quotes.map((q) => (
-                  <QuoteCard key={`${q.providerId}-${q.provider}`} q={q} />
-                ))}
-              </div>
-            </>
-          )}
+          </div>
         </section>
 
-        <footer style={S.footer}>
-          <div style={S.footerNote}>
-            * Quotes vary by country, KYC, payment rails and market conditions. This tool shows estimates at request time.
-          </div>
-        </footer>
-      </div>
-    </div>
-  );
-}
+        {/* FAQ / DISCLAIMER */}
+        <section id="faq" style={{ padding: "0 0 70px" }}>
+          <div className="container">
+            <div className="card">
+              <div className="cardInner" style={{ padding: 22 }}>
+                <div className="h2">Disclaimers & safety</div>
+                <div className="hr" />
 
-function QuoteCard({ q }: { q: Quote }) {
-  const border =
-    q.status === "ok"
-      ? "rgba(0,255,240,0.35)"
-      : q.status === "unavailable"
-      ? "rgba(255,255,255,0.10)"
-      : "rgba(255,90,90,0.25)";
-
-  return (
-    <div style={{ ...S.card, borderColor: border }}>
-      <div style={S.cardTop}>
-        <div style={S.brand}>
-          <div style={S.brandIcon}>{q.provider.slice(0, 1)}</div>
-          <div>
-            <div style={S.brandName}>{q.provider}</div>
-            <div style={S.brandSub}>
-              {q.status === "ok" ? "Available" : q.status === "unavailable" ? "Unavailable" : "Error"}
-            </div>
-          </div>
-        </div>
-
-        <div style={S.tag}>
-          {q.paymentMethod === "card"
-            ? "Card"
-            : q.paymentMethod === "bank_transfer"
-            ? "Bank"
-            : q.paymentMethod === "apple_pay"
-            ? "Apple Pay"
-            : "Google Pay"}
-        </div>
-      </div>
-
-      {q.status === "ok" ? (
-        <>
-          <div style={S.big}>
-            {q.cryptoAmountOut.toFixed(6)} <span style={S.bigUnit}>{q.cryptoCurrency}</span>
-          </div>
-
-          <div style={S.metrics}>
-            <div style={S.metric}>
-              <div style={S.metricLabel}>Fee</div>
-              <div style={S.metricValue}>{fmtFiat(q.totalFeeFiat, q.fiatCurrency)}</div>
-            </div>
-            <div style={S.metric}>
-              <div style={S.metricLabel}>Rate</div>
-              <div style={S.metricValue}>
-                {q.effectiveRate.toFixed(6)} {q.cryptoCurrency}/{q.fiatCurrency}
+                <div className="small">
+                  <b>Non-custodial:</b> Ramp Comparer does not custody funds and does not process payments. Purchases happen on the provider’s checkout.
+                  <br /><br />
+                  <b>Quotes are estimates:</b> Final amounts may change due to compliance checks, liquidity, payment rails, spreads, or provider fees shown at checkout.
+                  <br /><br />
+                  <b>Verification:</b> Some providers may require identity verification depending on your country and payment method. Ramp Comparer does not perform KYC.
+                  <br /><br />
+                  <b>Tracking / commission:</b> Some outbound links include partner/ref parameters to track referrals and enable commission. This does not change your price in most cases, but may vary by provider.
+                </div>
               </div>
             </div>
-            <div style={S.metric}>
-              <div style={S.metricLabel}>Network</div>
-              <div style={S.metricValue}>{q.network}</div>
+          </div>
+        </section>
+      </main>
+
+      {/* FOOTER (WordPress-like) */}
+      <footer style={{ borderTop: "1px solid rgba(255,255,255,.08)", background: "rgba(0,0,0,.20)" }}>
+        <div className="container" style={{ padding: "26px 0" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1.2fr .8fr", gap: 18, alignItems: "start" }}>
+            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+              <img src="/brand/logo.png" alt="Ramp Comparer" style={{ width: 40, height: 40, borderRadius: 12 }} />
+              <div>
+                <div style={{ fontWeight: 900 }}>Ramp Comparer</div>
+                <div className="small">Compare ramps • Find best net received • Continue to checkout safely</div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              <a className="btn" href="#compare">Compare</a>
+              <a className="btn" href="#how">How it works</a>
+              <a className="btn" href="#faq">Disclaimers</a>
             </div>
           </div>
 
-          <div style={S.cardActions}>
-            <a href={q.buyUrl} target="_blank" rel="noreferrer" style={S.linkBtn}>
-              Checkout →
-            </a>
-            <button
-              style={S.ghostBtn}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(q.buyUrl);
-                  alert("Link copied!");
-                } catch {
-                  alert("Could not copy.");
-                }
-              }}
-            >
-              Copy link
-            </button>
+          <div className="hr" />
+
+          <div className="small" style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <span>© {new Date().getFullYear()} Ramp Comparer. All rights reserved.</span>
+            <span className="muted">Built for speed • Designed for trust</span>
           </div>
-        </>
-      ) : (
-        <div style={S.cardError}>{q.errorMessage || "No quote returned for this combination."}</div>
-      )}
-    </div>
+        </div>
+      </footer>
+    </>
   );
 }
-
-const S: Record<string, React.CSSProperties> = {
-  page: {
-    minHeight: "100vh",
-    background: "#05060a",
-    color: "white",
-    position: "relative",
-    overflow: "hidden",
-  },
-  bgGlow: {
-    position: "absolute",
-    inset: -200,
-    background:
-      "radial-gradient(circle at 20% 10%, rgba(0,112,243,0.35), transparent 40%), radial-gradient(circle at 80% 20%, rgba(0,255,240,0.22), transparent 45%), radial-gradient(circle at 40% 90%, rgba(0,255,120,0.18), transparent 45%)",
-    filter: "blur(30px)",
-    pointerEvents: "none",
-  },
-  container: {
-    position: "relative",
-    maxWidth: 1100,
-    margin: "0 auto",
-    padding: "34px 18px 60px",
-  },
-  header: {
-    display: "flex",
-    gap: 18,
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    marginBottom: 18,
-  },
-  kicker: { fontSize: 12, letterSpacing: 1.6, opacity: 0.75 },
-  h1: { margin: "6px 0 8px", fontSize: 34, lineHeight: 1.05 },
-  sub: { margin: 0, opacity: 0.78, maxWidth: 640 },
-  badges: { display: "flex", gap: 10, flexWrap: "wrap" },
-  badge: {
-    fontSize: 12,
-    padding: "8px 12px",
-    borderRadius: 999,
-    border: "1px solid rgba(255,255,255,0.12)",
-    background: "rgba(255,255,255,0.05)",
-  },
-  badgeMuted: {
-    fontSize: 12,
-    padding: "8px 12px",
-    borderRadius: 999,
-    border: "1px solid rgba(255,255,255,0.08)",
-    background: "rgba(255,255,255,0.03)",
-    opacity: 0.75,
-  },
-
-  panel: {
-    borderRadius: 18,
-    border: "1px solid rgba(255,255,255,0.10)",
-    background: "rgba(255,255,255,0.04)",
-    backdropFilter: "blur(10px)",
-    padding: 18,
-  },
-
-  // ✅ RESPONSIVE GRID (fix bagunça)
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-    gap: 14,
-  },
-
-  field: { minWidth: 220 },
-  label: { fontSize: 12, opacity: 0.75, marginBottom: 8, display: "block" },
-  labelSmall: { fontSize: 12, opacity: 0.75, marginBottom: 8 },
-  inputRow: { display: "flex", gap: 10 },
-  input: {
-    flex: 1,
-    padding: "12px 12px",
-    borderRadius: 12,
-    border: "1px solid rgba(255,255,255,0.12)",
-    background: "rgba(0,0,0,0.35)",
-    color: "white",
-    fontSize: 16,
-    outline: "none",
-  },
-  selectNarrow: {
-    width: 110,
-    padding: "12px 12px",
-    borderRadius: 12,
-    border: "1px solid rgba(255,255,255,0.12)",
-    background: "rgba(0,0,0,0.35)",
-    color: "white",
-    outline: "none",
-  },
-  selectFull: {
-    width: "100%",
-    padding: "12px 12px",
-    borderRadius: 12,
-    border: "1px solid rgba(255,255,255,0.12)",
-    background: "rgba(0,0,0,0.35)",
-    color: "white",
-    outline: "none",
-  },
-  hint: { marginTop: 8, fontSize: 12, opacity: 0.6 },
-  pills: { display: "flex", gap: 10, flexWrap: "wrap" },
-  pillsWrap: { display: "flex", gap: 10, flexWrap: "wrap" },
-
-  providersRow: {
-    marginTop: 16,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 14,
-    flexWrap: "wrap",
-  },
-  providersLeft: { minWidth: 320 },
-  actions: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" },
-  cta: {
-    padding: "12px 16px",
-    borderRadius: 14,
-    border: "1px solid rgba(0,255,240,0.40)",
-    background: "linear-gradient(135deg, rgba(0,112,243,0.65), rgba(0,255,240,0.25))",
-    color: "white",
-    fontWeight: 800,
-  },
-  meta: { fontSize: 12, opacity: 0.65 },
-
-  alert: {
-    marginTop: 14,
-    padding: 14,
-    borderRadius: 14,
-    border: "1px solid rgba(255,90,90,0.35)",
-    background: "rgba(255,90,90,0.10)",
-  },
-
-  empty: {
-    marginTop: 18,
-    padding: 22,
-    borderRadius: 18,
-    border: "1px solid rgba(255,255,255,0.10)",
-    background: "rgba(255,255,255,0.03)",
-  },
-  emptyTitle: { fontSize: 16, fontWeight: 800, marginBottom: 6 },
-  emptyText: { opacity: 0.75 },
-
-  bestBanner: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 14,
-    padding: 18,
-    borderRadius: 18,
-    border: "1px solid rgba(0,255,240,0.30)",
-    background: "rgba(0,255,240,0.06)",
-    marginBottom: 14,
-    flexWrap: "wrap",
-  },
-  bestTitle: { fontSize: 12, opacity: 0.75, letterSpacing: 1.1 },
-  bestValue: { fontSize: 18, fontWeight: 900, marginTop: 4 },
-  bestSub: { fontSize: 12, opacity: 0.7, marginTop: 4 },
-  bestCta: {
-    padding: "10px 14px",
-    borderRadius: 12,
-    border: "1px solid rgba(0,112,243,0.45)",
-    background: "rgba(0,112,243,0.20)",
-    color: "white",
-    textDecoration: "none",
-    fontWeight: 900,
-  },
-
-  // ✅ RESPONSIVE CARDS (fix bagunça)
-  cardsGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-    gap: 12,
-  },
-
-  card: {
-    borderRadius: 18,
-    border: "1px solid rgba(255,255,255,0.10)",
-    background: "rgba(255,255,255,0.03)",
-    padding: 16,
-  },
-  cardTop: { display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" },
-  brand: { display: "flex", gap: 10, alignItems: "center" },
-  brandIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "linear-gradient(135deg, rgba(0,112,243,0.55), rgba(0,255,240,0.20))",
-    border: "1px solid rgba(255,255,255,0.10)",
-    fontWeight: 900,
-  },
-  brandName: { fontWeight: 900 },
-  brandSub: { fontSize: 12, opacity: 0.65 },
-  tag: {
-    fontSize: 12,
-    padding: "6px 10px",
-    borderRadius: 999,
-    border: "1px solid rgba(255,255,255,0.10)",
-    background: "rgba(0,0,0,0.25)",
-    opacity: 0.9,
-    whiteSpace: "nowrap",
-  },
-
-  big: { marginTop: 14, fontSize: 22, fontWeight: 900 },
-  bigUnit: { fontSize: 12, opacity: 0.75, marginLeft: 6 },
-
-  metrics: { marginTop: 12, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 },
-  metric: {
-    padding: 10,
-    borderRadius: 14,
-    background: "rgba(0,0,0,0.25)",
-    border: "1px solid rgba(255,255,255,0.08)",
-  },
-  metricLabel: { fontSize: 12, opacity: 0.65 },
-  metricValue: { marginTop: 4, fontSize: 12, fontWeight: 800 },
-
-  cardActions: { marginTop: 14, display: "flex", gap: 10 },
-  linkBtn: {
-    flex: 1,
-    textAlign: "center",
-    padding: "10px 12px",
-    borderRadius: 14,
-    background: "rgba(0,255,240,0.10)",
-    border: "1px solid rgba(0,255,240,0.25)",
-    color: "white",
-    textDecoration: "none",
-    fontWeight: 900,
-  },
-  ghostBtn: {
-    padding: "10px 12px",
-    borderRadius: 14,
-    background: "transparent",
-    border: "1px solid rgba(255,255,255,0.12)",
-    color: "rgba(255,255,255,0.85)",
-    cursor: "pointer",
-    fontWeight: 800,
-  },
-  cardError: {
-    marginTop: 12,
-    fontSize: 12,
-    opacity: 0.75,
-    padding: 12,
-    borderRadius: 14,
-    border: "1px solid rgba(255,255,255,0.10)",
-    background: "rgba(0,0,0,0.20)",
-  },
-
-  skeletonGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 12, marginTop: 18 },
-  skeletonCard: {
-    height: 190,
-    borderRadius: 18,
-    background: "rgba(255,255,255,0.05)",
-    border: "1px solid rgba(255,255,255,0.07)",
-  },
-
-  footer: { marginTop: 26, opacity: 0.7 },
-  footerNote: { fontSize: 12 },
-};
